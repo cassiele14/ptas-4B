@@ -1,168 +1,186 @@
-const express = require('express');
-const db = require('./database');
+const express = require("express");
+const mongoose = require("mongoose");
 
 const app = express();
 app.use(express.json());
 
-app.get('/', (req, res) => {
-    res.send("Servidor do Banco de Doações funcionando!");
+mongoose.connect("mongodb://localhost:27017/bancoDoacoes")
+
+  .then(() => console.log("MongoDB conectado!"))
+  .catch(err => console.log(err));
+
+const CounterSchema = new mongoose.Schema({
+  name: String,
+  value: Number
+});
+const Counter = mongoose.model("Counter", CounterSchema);
+
+async function getId(counterName) {
+  let counter = await Counter.findOne({ name: counterName });
+
+  if (!counter) {
+    counter = new Counter({ name: counterName, value: 1 });
+    await counter.save();
+    return 1;
+  }
+
+  counter.value++;
+  await counter.save();
+  return counter.value;
+}
+
+const UsuarioSchema = new mongoose.Schema({
+  id: Number,
+  nome: String
+});
+const Usuario = mongoose.model("Usuario", UsuarioSchema);
+
+const DoacaoSchema = new mongoose.Schema({
+  id: Number,
+  tipo: String,
+  quantidade: String,
+  usuarioId: Number
+});
+const Doacao = mongoose.model("Doacao", DoacaoSchema);
+
+const PedidoSchema = new mongoose.Schema({
+  id: Number,
+  item: String,
+  quantidade: Number,
+  usuarioId: Number
+});
+const Pedido = mongoose.model("Pedido", PedidoSchema);
+
+app.post("/usuarios", async (req, res) => {
+  const novoId = await getId("usuarios");
+  const usuario = new Usuario({
+    id: novoId,
+    nome: req.body.nome
+  });
+  await usuario.save();
+  res.json({
+    id: usuario.id,
+    nome: usuario.nome
+  });
+});
+
+app.get("/usuarios", async (req, res) => {
+  const usuarios = await Usuario.find({}, { _id: 0, __v: 0 });
+  res.json(usuarios);
+});
+
+app.put("/usuarios/:id", async (req, res) => {
+  const usuario = await Usuario.findOneAndUpdate(
+    { id: Number(req.params.id) },
+    { nome: req.body.nome },
+    { new: true, projection: { _id: 0, __v: 0 } }
+  );
+  if (!usuario) {
+    res.json({ erro: "Usuário não encontrado" });
+    return;
+  }
+  res.json(usuario);
+});
+
+app.delete("/usuarios/:id", async (req, res) => {
+  await Usuario.deleteOne({ id: Number(req.params.id) });
+  res.json({ message: "Usuário deletado" });
+});
+
+app.post("/doacoes", async (req, res) => {
+  const novoId = await getId("doacoes");
+  const doacao = new Doacao({
+    id: novoId,
+    tipo: req.body.tipo,
+    quantidade: req.body.quantidade,
+    usuarioId: req.body.usuarioId
+  });
+  await doacao.save();
+  res.json({
+    id: doacao.id,
+    tipo: doacao.tipo,
+    quantidade: doacao.quantidade,
+    usuarioId: doacao.usuarioId
+  });
+});
+
+app.get("/pedidos", async (req, res) => {
+  const pedidos = await Pedido.find({}, { _id: 0, __v: 0 });
+  res.json(pedidos);
+});
+
+app.put("/pedidos/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  const { item, quantidade, usuarioId } = req.body;
+
+  if (!item || quantidade == null || !usuarioId) {
+    return res.status(400).json({ erro: "item, quantidade e usuarioId são obrigatórios" });
+  }
+
+  const pedido = await Pedido.findOneAndUpdate(
+    { id: id },
+    { item, quantidade: Number(quantidade), usuarioId: Number(usuarioId) },
+    { new: true, projection: { _id: 0, __v: 0 } }
+  );
+
+  if (!pedido) {
+    return res.status(404).json({ erro: "Pedido não encontrado" });
+  }
+
+  res.json(pedido);
 });
 
 
-app.get('/usuarios', (req, res) => {
-    db.all("SELECT * FROM usuarios", (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
+app.delete("/pedidos/:id", async (req, res) => {
+  await Pedido.deleteOne({ id: Number(req.params.id) });
+  res.json({ message: "Pedido deletado" });
 });
 
-app.post('/usuarios', (req, res) => {
-    const { nome, email } = req.body;
-    if (!nome || !email) return res.status(400).json({ error: "Nome e email obrigatórios" });
-
-    db.run("INSERT INTO usuarios (nome, email) VALUES (?, ?)", [nome, email], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ id: this.lastID, nome, email });
-    });
+app.post("/pedidos", async (req, res) => {
+  const novoId = await getId("pedidos");
+  const pedido = new Pedido({
+    id: novoId,
+    item: req.body.item,
+    quantidade: req.body.quantidade,
+    usuarioId: req.body.usuarioId
+  });
+  await pedido.save();
+  res.json({
+    id: pedido.id,
+    item: pedido.item,
+    quantidade: pedido.quantidade,
+    usuarioId: pedido.usuarioId
+  });
 });
 
-app.put('/usuarios/:id', (req, res) => {
-    const { id } = req.params;
-    const { nome, email } = req.body;
-    db.run("UPDATE usuarios SET nome = ?, email = ? WHERE id = ?", [nome, email, id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Usuário não encontrado" });
-        res.json({ message: "Usuário atualizado" });
-    });
+app.post("/pedidos", async (req, res) => {
+  const { item, quantidade, usuarioId } = req.body;
+  if (!item || quantidade == null || !usuarioId)
+    return res.status(400).json({ erro: "item, quantidade e usuarioId são obrigatórios" });
+
+  const usuario = await Usuario.findOne({ id: Number(usuarioId) });
+  if (!usuario) return res.status(404).json({ erro: "Usuário não encontrado" });
+
+  const last = await Pedido.findOne().sort({ id: -1 });
+  const novoId = last ? last.id + 1 : 1;
+
+  const pedido = new Pedido({
+    id: novoId,
+    item,
+    quantidade: Number(quantidade),
+    usuarioId: Number(usuarioId)
+  });
+
+  await pedido.save();
+
+  res.json({
+    id: pedido.id,
+    item: pedido.item,
+    quantidade: pedido.quantidade,
+    usuarioId: pedido.usuarioId
+  });
 });
-
-app.delete('/usuarios/:id', (req, res) => {
-    const { id } = req.params;
-    db.run("DELETE FROM usuarios WHERE id = ?", [id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Usuário não encontrado" });
-        res.json({ message: "Usuário deletado" });
-    });
-});
-
-
-app.get('/doacoes', (req, res) => {
-    const { tipo } = req.query;
-    let query = `
-        SELECT d.id, d.tipo, d.quantidade, d.data, u.nome AS usuario
-        FROM doacoes d
-        LEFT JOIN usuarios u ON d.usuario_id = u.id
-    `;
-    const params = [];
-    if (tipo) {
-        query += " WHERE d.tipo = ?";
-        params.push(tipo);
-    }
-    db.all(query, params, (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
-});
-
-app.post('/doacoes', (req, res) => {
-    const { tipo, quantidade, usuario_id } = req.body;
-    if (!tipo || !quantidade || !usuario_id) 
-        return res.status(400).json({ error: "Tipo, quantidade e usuário são obrigatórios" });
-
-    db.run("INSERT INTO doacoes (tipo, quantidade, usuario_id) VALUES (?, ?, ?)", 
-        [tipo, quantidade, usuario_id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ id: this.lastID, tipo, quantidade, usuario_id });
-    });
-});
-
-app.put('/doacoes/:id', (req, res) => {
-    const { id } = req.params;
-    const { tipo, quantidade, usuario_id } = req.body;
-    db.run("UPDATE doacoes SET tipo = ?, quantidade = ?, usuario_id = ? WHERE id = ?", 
-        [tipo, quantidade, usuario_id, id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Doação não encontrada" });
-        res.json({ message: "Doação atualizada" });
-    });
-});
-
-app.delete('/doacoes/:id', (req, res) => {
-    const { id } = req.params;
-    db.run("DELETE FROM doacoes WHERE id = ?", [id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0) return res.status(404).json({ error: "Doação não encontrada" });
-        res.json({ message: "Doação deletada" });
-    });
-});
-
-app.get('/pedidos', (req, res) => {
-    const query = `
-        SELECT p.id, p.item, p.quantidade, p.data,
-               u.nome AS usuario
-        FROM pedidos p
-        LEFT JOIN usuarios u ON p.usuario_id = u.id
-    `;
-
-    db.all(query, [], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json(rows);
-    });
-});
-
-
-app.post('/pedidos', (req, res) => {
-    const { item, quantidade, usuario_id } = req.body;
-
-    if (!item || !quantidade || !usuario_id)
-        return res.status(400).json({ error: "Item, quantidade e usuário são obrigatórios" });
-
-    db.run(`
-        INSERT INTO pedidos (item, quantidade, usuario_id)
-        VALUES (?, ?, ?)
-    `, [item, quantidade, usuario_id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-
-        res.json({
-            id: this.lastID,
-            item,
-            quantidade,
-            usuario_id
-        });
-    });
-});
-
-app.put('/pedidos/:id', (req, res) => {
-    const { id } = req.params;
-    const { item, quantidade, usuario_id } = req.body;
-
-    db.run(`
-        UPDATE pedidos
-        SET item = ?, quantidade = ?, usuario_id = ?
-        WHERE id = ?
-    `, [item, quantidade, usuario_id, id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0)
-            return res.status(404).json({ error: "Pedido não encontrado" });
-
-        res.json({ message: "Pedido atualizado com sucesso" });
-    });
-});
-
-
-app.delete('/pedidos/:id', (req, res) => {
-    const { id } = req.params;
-
-    db.run("DELETE FROM pedidos WHERE id = ?", [id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        if (this.changes === 0)
-            return res.status(404).json({ error: "Pedido não encontrado" });
-
-        res.json({ message: "Pedido deletado com sucesso" });
-    });
-});
-
 
 app.listen(3000, () => {
-    console.log("Servidor rodando na porta 3000");
+  console.log("Servidor rodando na porta 3000");
 });
